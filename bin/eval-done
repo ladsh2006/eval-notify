@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# eval-done: desktop notification when an evaluation run finishes
+set -u
+
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+repo_root=$(dirname -- "$script_dir")
+
+# shellcheck source=../lib/config.sh
+. "$repo_root/lib/config.sh"
+# shellcheck source=../lib/notify.sh
+. "$repo_root/lib/notify.sh"
+# shellcheck source=../lib/text.sh
+. "$repo_root/lib/text.sh"
+
+usage() {
+  cat <<'EOF'
+usage: eval-done [options]
+
+  -m, --message TEXT    body text for the notification
+  -t, --title TEXT      heading, overrides the config
+  -s, --status STATE    ok, fail or aborted (default: ok)
+  -d, --duration SECS   runtime in seconds, folded into the body
+  -u, --urgency LEVEL   low, normal or critical
+  -b, --backend NAME    auto, notify-send, osascript, terminal-notifier, stdout
+  -c, --config PATH     config file to read
+  -n, --dry-run         print the notification instead of sending it
+  -h, --help            show this text
+EOF
+}
+
+die() {
+  printf 'eval-done: %s\n' "$1" >&2
+  exit "${2:-2}"
+}
+
+need_value() {
+  [ "$2" -ge 2 ] || die "missing value for $1"
+}
+
+main() {
+  local message='' title='' status='ok' duration='' urgency=''
+  local backend='auto' config_path='' dry_run=0
+
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      -m|--message) need_value "$1" "$#"; message=$2; shift 2 ;;
+      -t|--title) need_value "$1" "$#"; title=$2; shift 2 ;;
+      -s|--status) need_value "$1" "$#"; status=$2; shift 2 ;;
+      -d|--duration) need_value "$1" "$#"; duration=$2; shift 2 ;;
+      -u|--urgency) need_value "$1" "$#"; urgency=$2; shift 2 ;;
+      -b|--backend) need_value "$1" "$#"; backend=$2; shift 2 ;;
+      -c|--config) need_value "$1" "$#"; config_path=$2; shift 2 ;;
+      -n|--dry-run) dry_run=1; shift ;;
+      -h|--help) usage; return 0 ;;
+      *) die "unknown option: $1" ;;
+    esac
+  done
+
+  status_label "$status" >/dev/null || die "unknown status: $status"
+  if [ -n "$duration" ]; then
+    case "$duration" in
+      *[!0-9]*) die "duration must be whole seconds" ;;
+    esac
+  fi
+
+  config_load "$config_path"
+  [ -n "$title" ] || title=${EVAL_NOTIFY_TITLE:-eval finished}
+  [ -n "$urgency" ] || urgency=${EVAL_NOTIFY_URGENCY:-normal}
+  [ "$backend" != auto ] || backend=${EVAL_NOTIFY_BACKEND:-auto}
+
+  local heading body
+  heading=$(build_heading "$title" "$status") || die "unknown status: $status"
+  body=${message:-eval run finished}
+  if [ -n "$duration" ]; then
+    body="$body"$'\n'"ran for $(format_duration "$duration")"
+  fi
+
+  if [ "$dry_run" -eq 1 ]; then
+    printf '[%s] %s\n%s\n' "$urgency" "$heading" "$body"
+    return 0
+  fi
+
+  notify_dispatch "$backend" "$heading" "$body" "$urgency"
+  case $? in
+    0) return 0 ;;
+    4) printf '[%s] %s\n%s\n' "$urgency" "$heading" "$body"; return 0 ;;
+    *) die "notification failed" 3 ;;
+  esac
+}
+
+main "$@"
