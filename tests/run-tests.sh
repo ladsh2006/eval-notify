@@ -49,6 +49,10 @@ printf '%s\n' '{"urgency": "loud"}' >"$work/bad.json"
 config_load "$work/bad.json"
 check "bad urgency falls back" "normal" "$EVAL_NOTIFY_URGENCY"
 
+check "urgency low accepted" "0" "$(config_validate_urgency low; printf '%s' "$?")"
+check "urgency critical accepted" "0" "$(config_validate_urgency critical; printf '%s' "$?")"
+check "urgency junk rejected" "1" "$(config_validate_urgency junk; printf '%s' "$?")"
+
 check "resolve stdout" "stdout" "$(notify_resolve stdout)"
 auto=$(notify_resolve auto)
 case "$auto" in
